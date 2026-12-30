@@ -1,6 +1,8 @@
 import os
+import re
 import shutil
 from typing import Any, cast
+from urllib.parse import parse_qs, urlparse
 
 # Ensure Homebrew / local binaries (ffmpeg, node) are discoverable before importing pydub
 for _bin_dir in ("/opt/homebrew/bin", "/usr/local/bin"):
@@ -64,6 +66,48 @@ def chunk_audio(wav_path : str , chunk_minutes : int = 10) -> list:
         chunks.append(chunk_path)
     
     return chunks
+
+def extract_youtube_video_id(url: str) -> str | None:
+    """Extract the 11-character YouTube video ID from standard, short, embed, or shorts URLs."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host in ("youtu.be", "www.youtu.be"):
+        return parsed.path.lstrip("/").split("/")[0] or None
+    if "youtube.com" in host:
+        qs_id = parse_qs(parsed.query).get("v")
+        if qs_id:
+            return qs_id[0]
+        match = re.search(r"/(?:embed|shorts|live|v)/([^/?#]+)", parsed.path)
+        if match:
+            return match.group(1)
+    return None
+
+
+def fetch_youtube_transcript(url: str, language: str = "english") -> str:
+    """Fetch captions directly from YouTube (used as a fallback when audio download hits 403)."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    video_id = extract_youtube_video_id(url)
+    if not video_id:
+        raise ValueError(f"Could not extract a YouTube video ID from URL: {url}")
+
+    preferred = (
+        ("hi", "en", "en-US", "en-GB")
+        if language.lower() == "hinglish"
+        else ("en", "en-US", "en-GB", "hi")
+    )
+    api = YouTubeTranscriptApi()
+    try:
+        fetched = api.fetch(video_id, languages=preferred)
+    except Exception:
+        transcript_list = api.list(video_id)
+        fetched = next(iter(transcript_list)).fetch()
+
+    text = " ".join(snippet.text.strip() for snippet in fetched if getattr(snippet, "text", "").strip())
+    if not text:
+        raise RuntimeError("YouTube returned an empty transcript.")
+    return text
+
 
 def process_input(source: str) -> list:
     if source.startswith("http://") or source.startswith("https://"):

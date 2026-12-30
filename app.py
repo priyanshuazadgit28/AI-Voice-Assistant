@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # Must run before core imports so transcriber reads .env vars
 
-from utils.audio_processor import process_input
+from utils.audio_processor import process_input, fetch_youtube_transcript, extract_youtube_video_id
 from core.transcriber import transcribe_all
 from core.summarizer import summarize, generate_title
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
@@ -393,13 +393,25 @@ if run_btn:
                     tmp.write(uploaded_file.getbuffer())
                     pipeline_source = tmp.name
 
-            update_step("audio", "active")
-            chunks = process_input(pipeline_source)
-            update_step("audio", "done")
+            is_youtube = uploaded_file is None and extract_youtube_video_id(pipeline_source) is not None
 
-            update_step("transcript", "active")
-            transcript = transcribe_all(chunks, language)
-            update_step("transcript", "done")
+            try:
+                update_step("audio", "active")
+                chunks = process_input(pipeline_source)
+                update_step("audio", "done")
+
+                update_step("transcript", "active")
+                transcript = transcribe_all(chunks, language)
+                update_step("transcript", "done")
+            except Exception as audio_err:
+                if is_youtube and ("403" in str(audio_err) or "Forbidden" in str(audio_err)):
+                    st.info("ℹ️ YouTube blocked direct audio download on this server — fetching video captions directly instead…")
+                    update_step("audio", "done")
+                    update_step("transcript", "active")
+                    transcript = fetch_youtube_transcript(pipeline_source, language)
+                    update_step("transcript", "done")
+                else:
+                    raise
 
             update_step("title", "active")
             title = generate_title(transcript)
