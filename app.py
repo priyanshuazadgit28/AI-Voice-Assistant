@@ -1,3 +1,5 @@
+import os
+import tempfile
 import streamlit as st
 import time
 from dotenv import load_dotenv
@@ -338,6 +340,10 @@ with st.sidebar:
 
     st.markdown('<span class="badge badge-purple">Input</span>', unsafe_allow_html=True)
     source = st.text_input("YouTube URL or File Path", placeholder="https://youtube.com/watch?v=... or /path/to/file.mp4")
+    uploaded_file = st.file_uploader(
+        "Or upload audio / video file (recommended on cloud)",
+        type=["mp3", "mp4", "wav", "m4a", "webm", "mkv"],
+    )
 
     language = st.selectbox("Language", ["english", "hinglish"], index=0)
 
@@ -363,8 +369,8 @@ st.markdown("---")
 
 # ── Run Pipeline ────────────────────────────────────────────────────────────────
 if run_btn:
-    if not source.strip():
-        st.error("Please enter a YouTube URL or file path.")
+    if not uploaded_file and not source.strip():
+        st.error("Please enter a YouTube URL/file path or upload an audio/video file.")
     else:
         st.session_state.pipeline_done = False
         st.session_state.result = None
@@ -380,8 +386,15 @@ if run_btn:
             with progress_placeholder.container():
                 st.info("⚙️ Pipeline running — see sidebar for live status…")
 
+            pipeline_source = source.strip()
+            if uploaded_file is not None:
+                suffix = os.path.splitext(uploaded_file.name)[1] or ".wav"
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    tmp.write(uploaded_file.getbuffer())
+                    pipeline_source = tmp.name
+
             update_step("audio", "active")
-            chunks = process_input(source)
+            chunks = process_input(pipeline_source)
             update_step("audio", "done")
 
             update_step("transcript", "active")
@@ -425,7 +438,14 @@ if run_btn:
             for k in ["audio","transcript","title","summary","extract","rag"]:
                 if st.session_state.pipeline_steps.get(k) == "active":
                     st.session_state.pipeline_steps[k] = "pending"
-            progress_placeholder.error(f"❌ Error: {e}")
+            err_msg = str(e)
+            if "403" in err_msg and "youtube" in source.lower():
+                progress_placeholder.error(
+                    "❌ YouTube blocked the download from this cloud server (HTTP 403). "
+                    "Please upload the audio/video file using the uploader in the sidebar instead."
+                )
+            else:
+                progress_placeholder.error(f"❌ Error: {err_msg}")
 
 # ── Results ──────────────────────────────────────────────────────────────────────
 if st.session_state.result:
